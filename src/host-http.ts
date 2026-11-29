@@ -1,5 +1,5 @@
 import { encodeSessionEvent } from './delegation/lifecycle';
-import { FirstPartyHost, hostErrorResponse } from './host';
+import { FirstPartyHost, HostCallbackRetry, hostErrorResponse, hostLaunchRecoverySeconds } from './host';
 
 const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
 const cookie = (name: string, value: string, age?: number) =>
@@ -52,7 +52,7 @@ export function createHostHttpHandler(host: FirstPartyHost, basePath: string) {
             if (!body) return invalid();
             const launch = await host.start(origin, cookies, body.returnTo);
             return json({ authorizationUrl: launch.authorizationUrl }, 200, {
-              'Set-Cookie': cookie(host.launchCookie, launch.id, launch.expiresIn),
+              'Set-Cookie': cookie(host.launchCookie, launch.id, launch.expiresIn + hostLaunchRecoverySeconds),
             });
           }
           case '/unlock-binding':
@@ -73,6 +73,11 @@ export function createHostHttpHandler(host: FirstPartyHost, basePath: string) {
       }
       if (request.method === 'GET') {
         switch (endpoint) {
+          case '/retry-launch': {
+            if (url.searchParams.getAll('request').length !== 1) return invalid();
+            const landing = await host.retryLanding(cookies, url.searchParams.get('request')!);
+            return new Response(null, { status: 303, headers: { ...headers, Location: landing } });
+          }
           case '/callback': {
             const fields = ['request', 'code', 'state'] as const;
             if (fields.some(field => url.searchParams.getAll(field).length !== 1)) return invalid();
@@ -116,6 +121,11 @@ export function createHostHttpHandler(host: FirstPartyHost, basePath: string) {
       }
       return json({ code: 'NOT_FOUND' }, 404);
     } catch (error) {
+      if (error instanceof HostCallbackRetry) {
+        const responseHeaders = new Headers({ ...headers, Location: error.landing });
+        responseHeaders.set('X-Request-Id', error.cause.requestId);
+        return new Response(null, { status: 303, headers: responseHeaders });
+      }
       const response = hostErrorResponse(error);
       return json(response.body, response.status, response.retryAfter ? { 'Retry-After': response.retryAfter } : undefined);
     }

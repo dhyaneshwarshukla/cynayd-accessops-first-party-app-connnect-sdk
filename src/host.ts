@@ -19,8 +19,15 @@ export interface PendingHostLaunch {
   prior?: { id: string; revision: string; expected: BoundLaunchState['expected']; centralSessionId: string; accessEpoch: number };
 }
 
+export const hostLaunchRecoverySeconds = 600;
+
+export class HostCallbackRetry extends Error {
+  constructor(readonly cause: FirstPartyAuthError, readonly landing: string) { super(cause.code); }
+}
+
 export interface HostSessionStore extends RenewableDelegationStore {
   createLaunch(id: string, pending: PendingHostLaunch): Promise<void>;
+  recoveryLaunch?(id: string): Promise<PendingHostLaunch | undefined>;
   /** Atomically validate, consume and advance the launch revision. */
   consumeLaunch(id: string, match: Pick<PendingHostLaunch, 'state' | 'request'> & { priorId?: string }):
     Promise<{ revision: string; pending: PendingHostLaunch } | undefined>;
@@ -133,11 +140,30 @@ export class FirstPartyHost {
     return { id, authorizationUrl: authorizationUrl.href, expiresIn: launch.expiresIn };
   }
 
+  async retryLanding(cookies: string | undefined, request: string) {
+    const id = this.cookie(cookies, this.launchCookie);
+    const prior = this.cookie(cookies, this.sessionCookie);
+    const pending = id && opaque.test(request) ? await this.options.store.recoveryLaunch?.(id) : undefined;
+    if (!id || !pending || pending.request !== request || pending.priorCookieId !== prior) {
+      throw hostError(401, 'LAUNCH_STATE_INVALID', 'INVESTIGATE');
+    }
+    return this.landing(pending.returnTo);
+  }
+
+  private landing(returnTo: string) {
+    return new URL(this.returnPath(returnTo), this.options.appOrigin).href;
+  }
+
   async callback(cookies: string | undefined, input: { request: string; code: string; state: string }) {
     const id = this.cookie(cookies, this.launchCookie);
     const priorId = this.cookie(cookies, this.sessionCookie);
     if (!id || [input.request, input.code, input.state].some(value => typeof value !== 'string' || !opaque.test(value))) {
       throw hostError(401, 'LAUNCH_STATE_INVALID', 'REAUTHENTICATE');
+    }
+    const pendingForRecovery = await this.options.store.recoveryLaunch?.(id);
+    if (pendingForRecovery && pendingForRecovery.request === input.request && pendingForRecovery.state === input.state &&
+        pendingForRecovery.priorCookieId === priorId && pendingForRecovery.expiresAt <= Date.now()) {
+      throw new HostCallbackRetry(hostError(410, 'LAUNCH_EXPIRED', 'REAUTHENTICATE'), this.landing(pendingForRecovery.returnTo));
     }
     const claim = await this.options.store.consumeLaunch(id, { request: input.request, state: input.state, priorId });
     if (!claim) throw hostError(401, 'LAUNCH_STATE_INVALID', 'REAUTHENTICATE');
@@ -158,10 +184,17 @@ export class FirstPartyHost {
         },
       });
     } catch (error) {
-      throw validationError ?? error;
+      const cause = validationError ?? error;
+      if (cause instanceof FirstPartyAuthError &&
+          (['UPSTREAM_UNAVAILABLE', 'temporarily_unavailable', 'CREDENTIAL_STORE_UNAVAILABLE',
+            'session_locked', 'session_expired'].includes(cause.code) ||
+            cause.status === 429)) {
+        throw new HostCallbackRetry(cause, this.landing(pending.returnTo));
+      }
+      throw cause;
     }
     if (prior) this.monitor.logout(prior.id);
-    return { id, landing: new URL(this.returnPath(pending.returnTo), this.options.appOrigin).href };
+    return { id, landing: this.landing(pending.returnTo) };
   }
 
   private async stored(cookies: string | undefined) {

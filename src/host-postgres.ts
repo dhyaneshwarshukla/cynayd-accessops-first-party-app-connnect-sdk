@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { HostSessionStore, PendingHostLaunch } from './host';
+import { hostLaunchRecoverySeconds, type HostSessionStore, type PendingHostLaunch } from './host';
 import type { BoundDelegationBinding, SourceRenewalCoordinator } from './delegation/session';
 
 export interface HostPostgresConnection {
@@ -72,8 +72,13 @@ export class PostgresHostSessionStore implements HostSessionStore, SourceRenewal
     const revision = randomUUID();
     await this.db.query(
       'INSERT INTO cynayd_host_sessions (id_hash, revision, sealed_payload, expires_at) VALUES ($1,$2,$3,$4)',
-      [hash, revision, this.seal(hash, revision, { pending }), new Date(pending.expiresAt)],
+      [hash, revision, this.seal(hash, revision, { pending }), new Date(pending.expiresAt + hostLaunchRecoverySeconds * 1000)],
     );
+  }
+
+  async recoveryLaunch(id: string) {
+    const row = await this.read(id);
+    return row && 'pending' in row.payload ? row.payload.pending : undefined;
   }
 
   async consumeLaunch(id: string, match: Pick<PendingHostLaunch, 'request' | 'state'> & { priorId?: string }) {

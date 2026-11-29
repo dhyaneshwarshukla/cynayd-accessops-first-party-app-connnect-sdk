@@ -14,6 +14,8 @@ it.each([
   [403, {}, 'denied'],
   [403, { nextAction: 'UNLOCK' }, 'locked'],
   [401, { code: 'session_revoked', nextAction: 'REAUTHENTICATE' }, 'sign-in'],
+  [401, { code: 'HOST_COOKIE_INVALID', nextAction: 'REAUTHENTICATE' }, 'denied'],
+  [401, { code: 'session_expired' }, 'sign-in'],
   [409, { nextAction: 'RECONNECT' }, 'recovery'],
   [503, { nextAction: 'RETRY' }, 'retry'],
   [200, { nextAction: 'RECONNECT' }, 'unavailable'],
@@ -25,7 +27,15 @@ it.each([
 it('deduplicates concurrent launch and suppresses another automatic redirect', async () => {
   const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(respond(200, { authorizationUrl: callback }));
   const location = { replace: jest.fn() };
-  Object.defineProperty(globalThis, 'window', { value: { location }, configurable: true });
+  const values = new Map<string, string>();
+  Object.defineProperties(globalThis, {
+    window: { value: { location }, configurable: true },
+    sessionStorage: { value: {
+      getItem: (key: string) => values.get(key),
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    }, configurable: true },
+  });
   try {
     const host = browser();
     await expect(Promise.all([host.launch(true, '/w/sample'), host.launch(true, '/w/sample')])).resolves.toEqual([true, true]);
@@ -33,11 +43,14 @@ it('deduplicates concurrent launch and suppresses another automatic redirect', a
     expect(fetch).toHaveBeenCalledWith('/api/auth/one/start', expect.objectContaining({ body: '{"returnTo":"/w/sample"}' }));
     expect(location.replace).toHaveBeenCalledWith(callback);
     await expect(host.launch(true, '/w/sample')).resolves.toBe(false);
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
+    await expect(browser().launch(true, '/w/sample')).resolves.toBe(false);
     fetch.mockResolvedValue(respond(200, { authorizationUrl: callback.replace('one.example.test', 'other.example.test') }));
     await expect(host.launch(false, '/w/sample')).rejects.toThrow('Invalid One launch URL');
     expect(location.replace).toHaveBeenCalledTimes(1);
   } finally {
     Reflect.deleteProperty(globalThis, 'window');
+    Reflect.deleteProperty(globalThis, 'sessionStorage');
   }
 });
 

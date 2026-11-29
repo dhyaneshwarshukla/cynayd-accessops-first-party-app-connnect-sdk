@@ -5,12 +5,14 @@ export function observeSessionChanges(onChange: () => void, channelName = 'cynay
   const onVisible = () => { if (document.visibilityState === 'visible') onChange(); };
   channel?.addEventListener('message', onMessage);
   window.addEventListener('online', onVisible);
+  window.addEventListener('pageshow', onVisible);
   document.addEventListener('visibilitychange', onVisible);
   return {
     invalidate() { channel?.postMessage('session-changed'); onChange(); },
     close() {
       channel?.close();
       window.removeEventListener('online', onVisible);
+      window.removeEventListener('pageshow', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
     },
   };
@@ -107,23 +109,23 @@ export function createHostSessionBrowser(options: HostSessionBrowserOptions) {
   }
   const { basePath, storageKey, missingCookieCode = 'HOST_SESSION_REQUIRED' } = options;
   let launchInProgress: Promise<boolean> | undefined;
-  let lastAttempt = 0;
+  let tried = false;
   let signedOut = false;
   const logoutKey = storageKey + '-signed-out';
 
   function clearLaunchAttempt() {
-    lastAttempt = 0;
+    tried = false;
     try { sessionStorage.removeItem(storageKey); } catch { /* Storage can be disabled. */ }
   }
 
   function suppressAutomaticLaunch() {
-    lastAttempt = Date.now();
-    try { sessionStorage.setItem(storageKey, String(lastAttempt)); } catch { /* Storage can be disabled. */ }
+    tried = true;
+    try { sessionStorage.setItem(storageKey, 'true'); } catch { /* Storage can be disabled. */ }
   }
 
-  function launchAttemptTime() {
-    try { return Math.max(Number(sessionStorage.getItem(storageKey)) || 0, lastAttempt); }
-    catch { return lastAttempt; }
+  function hasTriedLaunch() {
+    try { return tried || Boolean(sessionStorage.getItem(storageKey)); }
+    catch { return true; } // A navigation cannot carry the retry budget when storage is unavailable.
   }
 
   async function status(): Promise<HostSessionStatus> {
@@ -145,7 +147,8 @@ export function createHostSessionBrowser(options: HostSessionBrowserOptions) {
       if (body.nextAction === 'ACCESS_DENIED') return { state: 'denied' };
       if (body.nextAction === 'RETRY') return { state: 'retry' };
       if (['session_expired', 'session_revoked', 'step_up_required'].includes(body.code)) return { state: 'sign-in' };
-      if (body.nextAction === 'RECONNECT' || body.nextAction === 'REAUTHENTICATE') return { state: 'recovery' };
+      if (body.nextAction === 'RECONNECT') return { state: 'recovery' };
+      if (body.nextAction === 'REAUTHENTICATE' || body.nextAction === 'INVESTIGATE') return { state: 'denied' };
       if (response.status === 403) return { state: 'denied' };
     } catch { /* Report availability through the status contract. */ }
     return { state: 'unavailable' };
@@ -171,7 +174,7 @@ export function createHostSessionBrowser(options: HostSessionBrowserOptions) {
         try { localStorage.removeItem(logoutKey); } catch { /* Storage can be disabled. */ }
       }
     }
-    if (automatic && Date.now() - launchAttemptTime() < 120_000) return Promise.resolve(false);
+    if (automatic && hasTriedLaunch()) return Promise.resolve(false);
     suppressAutomaticLaunch();
     launchInProgress = (async () => {
       const response = await fetch(basePath + '/start', {
