@@ -28,6 +28,15 @@ export interface DelegationClientOptions extends Transport {
   boundLaunchInitiationEndpoint?: string;
   boundLaunchRedemptionEndpoint?: string;
   sourceRenewalEndpoint?: string;
+  vaultItemReadEndpoint?: string;
+}
+
+export type VaultItemReadDecision = 'AUTHORIZED' | 'VERIFICATION_REQUIRED' | 'RECOVERY_REQUIRED' | 'ACCESS_DENIED';
+
+export interface VaultItemReadResult {
+  decision: VaultItemReadDecision;
+  reason: string;
+  requestId: string;
 }
 
 export type ActivityOperation = 'message.send' | 'document.edit' | 'presentation.edit' | 'spreadsheet.edit' |
@@ -57,7 +66,8 @@ export class DelegationClient {
       options.activityEndpoint ?? options.launchEvaluationEndpoint,
       options.boundLaunchInitiationEndpoint ?? options.launchEvaluationEndpoint,
       options.boundLaunchRedemptionEndpoint ?? options.launchEvaluationEndpoint,
-      options.sourceRenewalEndpoint ?? options.launchEvaluationEndpoint].map(httpsUrl);
+      options.sourceRenewalEndpoint ?? options.launchEvaluationEndpoint,
+      options.vaultItemReadEndpoint ?? options.launchEvaluationEndpoint].map(httpsUrl);
     if (endpoints.some(url => url.search || url.origin !== endpoints[0].origin)) {
       throw new Error('One endpoints must have a common trusted origin and no query');
     }
@@ -173,6 +183,26 @@ export class DelegationClient {
     return { state: 'ACTIVE', reason: 'SESSION_VALID', nextAction: 'NONE', revision: result.revision,
       accessEpoch: binding.accessEpoch, centralExpiresAt: result.centralExpiresAt, subjectExpiresAt: result.subjectExpiresAt,
       lastActivityAt: result.lastActivityAt, idleExpiresAt: result.idleExpiresAt };
+  }
+
+  /** Authorize a sensitive Vault item read through One + Go Security Authority. */
+  async authorizeVaultItemRead(binding: DelegationBinding, suppliedRequestId?: string): Promise<VaultItemReadResult> {
+    const requestId = correlation(suppliedRequestId);
+    const endpoint = this.options.vaultItemReadEndpoint;
+    if (!endpoint) throw new FirstPartyAuthError(503, 'VAULT_ITEM_AUTHORIZATION_NOT_CONFIGURED', requestId, 'INVESTIGATE');
+    if (!binding.subject) throw new FirstPartyAuthError(401, 'SOURCE_BINDING_INVALID', requestId, 'REAUTHENTICATE');
+    const result = await this.form(endpoint, {
+      subject_token: binding.subject, subject_token_type: ACCESS_TOKEN_TYPE,
+    }, requestId);
+    if (typeof result.decision !== 'string' ||
+        !['AUTHORIZED', 'VERIFICATION_REQUIRED', 'RECOVERY_REQUIRED', 'ACCESS_DENIED'].includes(result.decision)) {
+      throw new FirstPartyAuthError(503, 'UPSTREAM_PROFILE_MISMATCH', requestId, 'INVESTIGATE');
+    }
+    return {
+      decision: result.decision as VaultItemReadDecision,
+      reason: typeof result.reason === 'string' && result.reason ? result.reason : result.decision,
+      requestId: typeof result.request_id === 'string' && result.request_id ? result.request_id : requestId,
+    };
   }
 
   /** Use only after a policy-qualified interactive command has been accepted by the application backend. */

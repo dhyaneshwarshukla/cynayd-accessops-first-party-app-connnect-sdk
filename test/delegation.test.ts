@@ -486,3 +486,32 @@ test('the relay invalidates browser status when AccessOps denies continued acces
     close();
   }
 });
+
+test('authorizeVaultItemRead validates response decisions and fails closed on unexpected payloads', async () => {
+  const { client, binding } = await fixture();
+  const responses: Array<Record<string, unknown>> = [
+    { decision: 'AUTHORIZED', reason: 'RECENT_EVIDENCE_SATISFIES_POLICY', request_id: 'req-1' },
+    { decision: 'VERIFICATION_REQUIRED', reason: 'RECENT_VERIFICATION_REQUIRED', request_id: 'req-2' },
+    { decision: 'RECOVERY_REQUIRED', reason: 'POLICY_CHANGED_REAUTH_REQUIRED', request_id: 'req-3' },
+    { decision: 'UNKNOWN' },
+  ];
+  const fetchMock = jest.fn(async () => new Response(JSON.stringify(responses.shift()), { status: 200 }));
+  const vaultClient = new sdk.DelegationClient({
+    tokenEndpoint: 'https://one.example.test/api/v1/delegations/token',
+    introspectionEndpoint: 'https://one.example.test/api/v1/delegations/introspect',
+    launchEvaluationEndpoint: 'https://one.example.test/api/v1/delegations/launch-evaluate',
+    vaultItemReadEndpoint: 'https://one.example.test/api/v1/delegations/vault-item-read',
+    signer: (client as unknown as { options: { signer: sdk.DelegationSigner } }).options.signer,
+    fetch: fetchMock,
+  });
+  await expect(vaultClient.authorizeVaultItemRead(binding)).resolves.toEqual({
+    decision: 'AUTHORIZED', reason: 'RECENT_EVIDENCE_SATISFIES_POLICY', requestId: 'req-1',
+  });
+  await expect(vaultClient.authorizeVaultItemRead(binding)).resolves.toEqual({
+    decision: 'VERIFICATION_REQUIRED', reason: 'RECENT_VERIFICATION_REQUIRED', requestId: 'req-2',
+  });
+  await expect(vaultClient.authorizeVaultItemRead(binding)).resolves.toEqual({
+    decision: 'RECOVERY_REQUIRED', reason: 'POLICY_CHANGED_REAUTH_REQUIRED', requestId: 'req-3',
+  });
+  await expect(vaultClient.authorizeVaultItemRead(binding)).rejects.toMatchObject({ code: 'UPSTREAM_PROFILE_MISMATCH' });
+});

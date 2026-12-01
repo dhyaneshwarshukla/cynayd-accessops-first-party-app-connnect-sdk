@@ -210,6 +210,14 @@ export class FirstPartyHost {
     return this.options.session.activeBoundSession(await this.stored(cookies), this.options.store, this.options.renewal);
   }
 
+  /** Verify active bound session and authorize sensitive Vault item decryption through One. */
+  async authorizeVaultItemRead(cookies: string | undefined) {
+    const session = await this.authenticate(cookies);
+    const binding = await this.stored(cookies);
+    const decision = await this.options.delegation.authorizeVaultItemRead(binding);
+    return { session, ...decision };
+  }
+
   async status(cookies: string | undefined) {
     const { userId, organizationId, installedAppId } = await this.authenticate(cookies);
     return { userId, tenantId: organizationId, installedAppId, email: null };
