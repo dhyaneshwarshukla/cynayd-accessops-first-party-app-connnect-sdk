@@ -109,13 +109,21 @@ export function createHostSessionBrowser(options: HostSessionBrowserOptions) {
   }
   const { basePath, storageKey, missingCookieCode = 'HOST_SESSION_REQUIRED' } = options;
   let launchInProgress: Promise<boolean> | undefined;
+  let silentInProgress: Promise<boolean> | undefined;
   let tried = false;
+  let lastSilentAttempt = 0;
   let signedOut = false;
   const logoutKey = storageKey + '-signed-out';
+  const silentKey = storageKey + '-silent-at';
+  const silentCooldownMs = 10_000;
 
   function clearLaunchAttempt() {
     tried = false;
-    try { sessionStorage.removeItem(storageKey); } catch { /* Storage can be disabled. */ }
+    lastSilentAttempt = 0;
+    try {
+      sessionStorage.removeItem(storageKey);
+      sessionStorage.removeItem(silentKey);
+    } catch { /* Storage can be disabled. */ }
   }
 
   function suppressAutomaticLaunch() {
@@ -154,14 +162,58 @@ export function createHostSessionBrowser(options: HostSessionBrowserOptions) {
     return { state: 'unavailable' };
   }
 
-  async function logout() {
+  async function logout(logoutOptions?: { remember?: boolean }) {
     const response = await fetch(basePath + '/logout', { method: 'POST', redirect: 'error' });
     if (!response.ok) throw new Error('Could not close the application session');
-    suppressAutomaticLaunch();
-    if (options.rememberLogout) {
+    const remember = logoutOptions?.remember ?? options.rememberLogout;
+    if (remember) {
+      suppressAutomaticLaunch();
       signedOut = true;
       try { localStorage.setItem(logoutKey, 'true'); } catch { /* Storage can be disabled. */ }
     }
+  }
+
+  function hasRecentSilentAttempt() {
+    try {
+      const stored = Number(sessionStorage.getItem(silentKey) || 0);
+      return Date.now() - Math.max(stored, lastSilentAttempt) < silentCooldownMs;
+    } catch {
+      return Date.now() - lastSilentAttempt < silentCooldownMs;
+    }
+  }
+
+  function markSilentAttempt() {
+    lastSilentAttempt = Date.now();
+    try { sessionStorage.setItem(silentKey, String(lastSilentAttempt)); } catch { /* Storage can be disabled. */ }
+  }
+
+  /**
+   * Silently authenticate or redirect to One login without stopping on intermediate screens.
+   * Clears stale host cookies when status is 'sign-in' so One issues a fresh bound launch.
+   */
+  function silentAuthenticate(currentStatus?: HostSessionStatus, returnTo = window.location.pathname + window.location.search): Promise<boolean> {
+    if (silentInProgress) return silentInProgress;
+    silentInProgress = (async () => {
+      const resolved = currentStatus ?? await status();
+      if (resolved.state === 'active') {
+        clearLaunchAttempt();
+        return false;
+      }
+      if (resolved.state !== 'unbound' && resolved.state !== 'recovery' && resolved.state !== 'sign-in') {
+        return false;
+      }
+      if (options.rememberLogout) {
+        try { signedOut = localStorage.getItem(logoutKey) === 'true'; } catch { /* Storage can be disabled. */ }
+        if (signedOut) return false;
+      }
+      if (hasRecentSilentAttempt()) return false;
+      markSilentAttempt();
+      if (resolved.state === 'sign-in') {
+        await logout({ remember: false });
+      }
+      return launch(false, returnTo);
+    })().finally(() => { silentInProgress = undefined; });
+    return silentInProgress;
   }
 
   function launch(automatic: boolean, returnTo = window.location.pathname + window.location.search): Promise<boolean> {
@@ -217,7 +269,7 @@ export function createHostSessionBrowser(options: HostSessionBrowserOptions) {
     return url;
   }
 
-  return { status, logout, launch, reportScreenInteraction, unlockFrameUrl, clearLaunchAttempt, suppressAutomaticLaunch };
+  return { status, logout, launch, silentAuthenticate, reportScreenInteraction, unlockFrameUrl, clearLaunchAttempt, suppressAutomaticLaunch };
 }
 
 /** Mount One's modal unlock. Frame messages only request a fresh host status check. */

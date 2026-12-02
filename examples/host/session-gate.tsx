@@ -8,7 +8,7 @@ import {
 
 const basePath = '/api/auth/one';
 const host = createHostSessionBrowser({
-  basePath, storageKey: 'first-party-launch', rememberLogout: true, oneOrigin: () => process.env.NEXT_PUBLIC_ONE_PORTAL_ORIGIN!,
+  basePath, storageKey: 'first-party-launch', rememberLogout: false, oneOrigin: () => process.env.NEXT_PUBLIC_ONE_PORTAL_ORIGIN!,
 });
 
 type Active = Extract<HostSessionStatus, { state: 'active' }>;
@@ -45,8 +45,8 @@ export function SessionGate({ children, eventsEnabled = true }: { children: Reac
             host.clearLaunchAttempt();
           }
           setStatus(next);
-          if (next.state === 'unbound' || next.state === 'recovery') {
-            void host.launch(true).catch(() => { if (!disposed) setError('Could not connect to One.'); });
+          if (next.state === 'unbound' || next.state === 'recovery' || next.state === 'sign-in') {
+            void host.silentAuthenticate(next).catch(() => { if (!disposed) setError('Could not connect to One.'); });
           }
         }
       } finally { running = false; }

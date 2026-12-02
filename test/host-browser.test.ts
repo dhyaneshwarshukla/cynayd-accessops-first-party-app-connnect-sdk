@@ -80,3 +80,44 @@ it('suppresses automatic launch after explicit logout across same-origin tabs', 
     Reflect.deleteProperty(globalThis, 'localStorage');
   }
 });
+
+it('silentAuthenticate clears stale host session on sign-in and redirects with short cooldown', async () => {
+  const values = new Map<string, string>();
+  const location = { replace: jest.fn(), pathname: '/app', search: '?x=1' };
+  Object.defineProperties(globalThis, {
+    window: { value: { location }, configurable: true },
+    sessionStorage: { value: {
+      getItem: (key: string) => values.get(key),
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    }, configurable: true },
+  });
+  const fetch = jest.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(respond(200, { authorizationUrl: callback }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(respond(200, { authorizationUrl: callback }));
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+  try {
+    const host = createHostSessionBrowser({
+      basePath: '/api/auth/one', oneOrigin: () => 'https://one.example.test',
+      storageKey: 'silent-test', rememberLogout: false,
+    });
+    await expect(host.silentAuthenticate({ state: 'sign-in' }, '/app?x=1')).resolves.toBe(true);
+    expect(fetch).toHaveBeenNthCalledWith(1, '/api/auth/one/logout', expect.objectContaining({ method: 'POST' }));
+    expect(fetch).toHaveBeenNthCalledWith(2, '/api/auth/one/start', expect.objectContaining({ body: '{"returnTo":"/app?x=1"}' }));
+    expect(location.replace).toHaveBeenCalledWith(callback);
+
+    // Cooldown prevents tight redirect loop within 10s
+    await expect(host.silentAuthenticate({ state: 'unbound' }, '/app?x=1')).resolves.toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    // After cooldown expires, silentAuthenticate retries automatically
+    now.mockReturnValue(1_015_000);
+    await expect(host.silentAuthenticate({ state: 'sign-in' }, '/app?x=1')).resolves.toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  } finally {
+    Reflect.deleteProperty(globalThis, 'window');
+    Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
