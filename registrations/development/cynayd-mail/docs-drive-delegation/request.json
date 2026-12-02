@@ -1,0 +1,52 @@
+{
+  "appSlug": "cynayd-mail",
+  "assertion": {
+    "kid": "cynayd-mail-host-rsa-20261127",
+    "notAfter": "2027-02-25T13:10:31.943Z",
+    "notBefore": "2026-11-27T13:10:31.943Z",
+    "publicJwk": {
+      "e": "AQAB",
+      "kty": "RSA",
+      "n": "nxD7PbcX2qBf2phwPv4RV3-RnyNVPtOJE41j3ONDvBhfyHXACjKfzZj7ZfYk8itgTqxbVgFc1rPmz2pwMHdY1WW-L_CMMEBNwhZBd4bPURfeCn4Q_xaUp3qfFqlLpuJ5OGGdnNFOuoJzRcN6xlxlsEpLge5akiZmMRvLlW5MVeg0fi0rmXqfincSpyKLHG5OdL5JJQSojwtNlRKOD05R81NEGbWHTpdNXlhU7rSr0os5MLwGr8LxGOhFI9znO-AbJsGSdgrF1zpSVOTcvDCngaHwQPTDLX4Yi76yGpd2dj8iyA6l8Wd0xzPRZYFBVcmmLDwHV_-goryhIkZ-dQgUzEMeNtr0noqJ-Lq1sMqQLP0iMZcWXw4YPc1Ktp55qJEwEsbpV2q96VfV8iI-saADKyr9eczDaiiqCD6gB9qtpAul1XsjdFDpZlYwsqS4eISb0a71vr5B3zNtMNztge8N56Kt_qWgpx_iALIh9Il5p7MzKm5x3qyA3ZUSInPxPeHx"
+    }
+  },
+  "client": null,
+  "clientId": "cynayd-mail-host",
+  "grants": [
+    {
+      "audience": "cynayd-docs",
+      "organizationId": "cmiktjw42000rupjsnjgv89kb",
+      "scopes": [
+        "docs:read",
+        "docs:write"
+      ],
+      "targetInstallationId": "c7be808b-7f1d-413d-b5f9-d1a9318c7563",
+      "validUntil": "2027-12-02T00:00:00.000Z"
+    },
+    {
+      "audience": "cynayd-drive",
+      "organizationId": "cmiktjw42000rupjsnjgv89kb",
+      "scopes": [
+        "drive:read",
+        "drive:write"
+      ],
+      "targetInstallationId": "000f4cdc-105b-4457-acc4-438f917db4a5",
+      "validUntil": "2027-12-02T00:00:00.000Z"
+    }
+  ],
+  "installations": [
+    {
+      "installationId": "243dac4c-85c6-48aa-bb8b-8bc97e2b6f82",
+      "organizationId": "cmiktjw42000rupjsnjgv89kb"
+    }
+  ],
+  "mode": "reuse",
+  "profile": {
+    "callback": "https://mail.cynayd.com/api/auth/one/callback",
+    "landing": "https://mail.cynayd.com/",
+    "proofThumbprints": [
+      "GbD0qu0RoE2jIMLlZS-f8wLGszinEh7z2EhA3PmfdsQ"
+    ]
+  },
+  "version": 1
+}
