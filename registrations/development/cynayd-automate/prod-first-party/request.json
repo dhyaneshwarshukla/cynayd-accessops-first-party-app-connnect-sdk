@@ -1,0 +1,34 @@
+{
+  "appSlug": "cynayd-automate",
+  "assertion": {
+    "kid": "cynayd-automate-rsa-20261207",
+    "notAfter": "2027-03-07T13:21:22.000Z",
+    "notBefore": "2026-12-07T13:21:22.000Z",
+    "publicJwk": {
+      "e": "AQAB",
+      "kty": "RSA",
+      "n": "oNx1oNGeJkF4fesxYCh2WSgIiT3aQpYHFNtdkA32iRhB6ob_DlniqMQ--tvvNkQnjKcAM9hLV6RPMvBjZftwjxVoBjOcOFcK9_Zx1-jPnS2kiW5xvQ2qlKB4SZXko9G7NmpizDMFVWEkYmzAIob9IFOhw1GQchMPl8fr2grtN1hx-FKwCetFIJVMUdtpWh2IQoEPCjur9QOVtmBI60UU_FhiE544jO2PohF8wG_lO03EEz5oTFMd0L2CHK9rf0XNgMPI-tzKLrkt7gV58fI2iQoubeMiKJkQzizXWbro1Jg3i0FzpqdzplO9oBHWgov21wBQRmYcsjnA1gRkvVcUUQ"
+    }
+  },
+  "client": {
+    "audiences": [],
+    "scopes": []
+  },
+  "clientId": "cynayd-automate-host",
+  "grants": [],
+  "installations": [
+    {
+      "installationId": "cc14dcf5-c973-42eb-8c8c-651941efb6ce",
+      "organizationId": "cmiktjw42000rupjsnjgv89kb"
+    }
+  ],
+  "mode": "create",
+  "profile": {
+    "callback": "https://automate.cynayd.com/api/v1/auth/one/callback",
+    "landing": "https://automate.cynayd.com/",
+    "proofThumbprints": [
+      "nnXx-yLZ0yz6BhQ-t1EqmlABdXVZUAnWdDgYdL05EXE"
+    ]
+  },
+  "version": 1
+}
