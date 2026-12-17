@@ -22,7 +22,9 @@ export interface PendingHostLaunch {
 export const hostLaunchRecoverySeconds = 600;
 
 export class HostCallbackRetry extends Error {
-  constructor(readonly cause: FirstPartyAuthError, readonly landing: string) { super(cause.code); }
+  constructor(readonly cause: FirstPartyAuthError, readonly landing: string, readonly clearCookies = false) {
+    super(cause.code);
+  }
 }
 
 export interface HostSessionStore extends RenewableDelegationStore {
@@ -185,6 +187,13 @@ export class FirstPartyHost {
       });
     } catch (error) {
       const cause = validationError ?? error;
+      if (cause instanceof FirstPartyAuthError && cause.code === 'SOURCE_BINDING_CHANGED') {
+        if (prior) {
+          await this.options.store.remove?.([prior.id]).catch(() => undefined);
+          this.monitor.logout(prior.id);
+        }
+        throw new HostCallbackRetry(cause, this.landing(pending.returnTo), true);
+      }
       if (cause instanceof FirstPartyAuthError &&
           (['UPSTREAM_UNAVAILABLE', 'temporarily_unavailable', 'CREDENTIAL_STORE_UNAVAILABLE',
             'session_locked', 'session_expired'].includes(cause.code) ||

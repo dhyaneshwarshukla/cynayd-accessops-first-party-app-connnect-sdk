@@ -7,7 +7,7 @@ import re
 from secrets import token_urlsafe
 from time import time
 from urllib.parse import urljoin
-from typing import Callable
+from typing import Callable, Iterable
 from uuid import uuid4
 
 import httpx
@@ -62,6 +62,16 @@ class Capability:
 class Redemption:
     subject: str = field(repr=False)
     capability: Capability | None
+
+
+@dataclass(frozen=True)
+class DelegatedToken:
+    access_token: str = field(repr=False)
+    token_type: str
+    expires_in: int
+    expires_at: float
+    issued_token_type: str
+    scope: tuple[str, ...]
 
 
 def _opaque(value):
@@ -142,6 +152,55 @@ class DelegationClient:
     async def introspect(self, token: str, audience: str, request_id: str | None = None):
         return await self._post("introspect", {"token": token, "audience": audience}, request_id or str(uuid4()))
 
+    async def exchange(
+        self,
+        subject: str,
+        identity: SubjectIdentity,
+        audience: str,
+        scopes: Iterable[str],
+        *,
+        request_id: str | None = None,
+    ) -> DelegatedToken:
+        """Exchange server-held One subject evidence for an audience/scope-bound delegated token."""
+        request_id = request_id or str(uuid4())
+        if not subject or identity.expires_at <= time():
+            raise AuthorityError(401, "SOURCE_SESSION_EXPIRED", request_id, "REAUTHENTICATE")
+        normalized_scopes = sorted(set(scopes))
+        if (
+            not isinstance(audience, str)
+            or not audience
+            or any(ch.isspace() for ch in audience)
+            or not 0 < len(normalized_scopes) <= 32
+            or any(
+                not isinstance(scope, str) or not re.fullmatch(r"[a-z][a-z0-9_.:-]{1,127}", scope)
+                for scope in normalized_scopes
+            )
+        ):
+            raise AuthorityError(400, "INVALID_OPERATION_REGISTRATION", request_id)
+        started = time()
+        result = await self._post(self._endpoint, {
+            "grant_type": _EXCHANGE_GRANT, "subject_token_type": _SUBJECT_TYPE,
+            "requested_token_type": _SUBJECT_TYPE, "subject_token": subject,
+            "audience": audience, "scope": " ".join(normalized_scopes),
+        }, request_id)
+        token, expires, scope = (result.get(field) for field in ("access_token", "expires_in", "scope"))
+        if (result.get("token_type") != "DPoP" or result.get("issued_token_type") != _SUBJECT_TYPE
+                or not isinstance(token, str) or not token or any(ch.isspace() for ch in token)
+                or type(expires) is not int or not 0 < expires <= 300
+                or not isinstance(scope, str) or sorted(scope.split(" ")) != normalized_scopes):
+            raise self._mismatch(request_id)
+        expires_at = min(identity.expires_at, started + expires)
+        if expires_at <= time():
+            raise AuthorityError(401, "DELEGATION_CREDENTIAL_EXPIRED", request_id, "RETRY")
+        return DelegatedToken(
+            access_token=token,
+            token_type="DPoP",
+            expires_in=expires,
+            expires_at=expires_at,
+            issued_token_type=_SUBJECT_TYPE,
+            scope=tuple(normalized_scopes),
+        )
+
     async def call(self, subject, identity: SubjectIdentity, operation: RegisteredOperation, public_url: str,
                    *, json=None, data=None, files=None, headers=None):
         """Exchange server-held One evidence and call an explicitly registered product API."""
@@ -155,24 +214,10 @@ class DelegationClient:
             raise AuthorityError(400, "INVALID_RESOURCE_URL", request_id) from None
         if (origin.raw_path != b"/" or url.netloc != origin.netloc or not operation.allows_url(url)):
             raise AuthorityError(400, "INVALID_RESOURCE_URL", request_id)
-        scopes = sorted(set(operation.scopes))
-        if (not operation.audience or not 0 < len(scopes) <= 32 or
-                any(not re.fullmatch(r"[a-z][a-z0-9_.:-]{1,127}", scope) for scope in scopes)):
-            raise AuthorityError(400, "INVALID_OPERATION_REGISTRATION", request_id)
-        started = time()
-        result = await self._post(self._endpoint, {
-            "grant_type": _EXCHANGE_GRANT, "subject_token_type": _SUBJECT_TYPE,
-            "requested_token_type": _SUBJECT_TYPE, "subject_token": subject,
-            "audience": operation.audience, "scope": " ".join(scopes),
-        }, request_id)
-        token, expires, scope = (result.get(field) for field in ("access_token", "expires_in", "scope"))
-        if (result.get("token_type") != "DPoP" or result.get("issued_token_type") != _SUBJECT_TYPE
-                or not isinstance(token, str) or not token or any(ch.isspace() for ch in token)
-                or type(expires) is not int or not 0 < expires <= 300
-                or not isinstance(scope, str) or sorted(scope.split(" ")) != scopes):
-            raise self._mismatch(request_id)
-        if min(identity.expires_at, started + expires) <= time():
-            raise AuthorityError(401, "DELEGATION_CREDENTIAL_EXPIRED", request_id, "RETRY")
+        delegated = await self.exchange(
+            subject, identity, operation.audience, operation.scopes, request_id=request_id,
+        )
+        token = delegated.access_token
         request = self._http.build_request(operation.method, url, json=json, data=data, files=files,
                                            headers=headers, timeout=10.0)
         for name in list(request.headers):

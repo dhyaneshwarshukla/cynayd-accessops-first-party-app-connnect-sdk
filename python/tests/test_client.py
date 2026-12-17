@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 import httpx
 import jwt
 
-from cynayd_first_party.client import AuthorityError, DelegationClient
+from cynayd_first_party.client import AuthorityError, DelegatedToken, DelegationClient
 from cynayd_first_party.signer import DelegationSigner, _base64url
 from cynayd_first_party.subject import SubjectIdentity, verify_subject
 from test_signer import pem
@@ -99,3 +99,35 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
                 await client.report_screen("signed", self.identity, "screen.view", "i" * 16)
             with self.assertRaises(ValueError):
                 await client.report_business("signed", self.identity, "screen.view", "i" * 16)
+
+    async def test_exchange_returns_validated_delegated_token(self):
+        seen = []
+
+        def handle(request):
+            form = {key: values[0] for key, values in parse_qs(request.content.decode()).items()}
+            assertion = jwt.decode(form["client_assertion"], self.key.public_key(), algorithms=["RS256"],
+                                   audience=str(request.url))
+            self.assertEqual(assertion["cnf"]["jkt"], self.signer.thumbprint)
+            self.assertIn("DPoP", request.headers)
+            seen.append(form)
+            return httpx.Response(200, json={
+                "access_token": "delegated-jwt",
+                "token_type": "DPoP",
+                "expires_in": 300,
+                "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+                "scope": "mail:draft mail:read mail:send",
+            })
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            client = DelegationClient(self.issuer + "delegation/token", self.signer, http)
+            token = await client.exchange(
+                "signed-subject", self.identity, "cynayd-mail", ["mail:send", "mail:read", "mail:draft"],
+            )
+            self.assertIsInstance(token, DelegatedToken)
+            self.assertEqual(token.access_token, "delegated-jwt")
+            self.assertEqual(token.scope, ("mail:draft", "mail:read", "mail:send"))
+            self.assertEqual(seen[0]["grant_type"], "urn:ietf:params:oauth:grant-type:token-exchange")
+            self.assertEqual(seen[0]["audience"], "cynayd-mail")
+            self.assertEqual(seen[0]["scope"], "mail:draft mail:read mail:send")
+            with self.assertRaises(AuthorityError):
+                await client.exchange("signed-subject", self.identity, "cynayd-mail", ["bad scope"])

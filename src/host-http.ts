@@ -124,6 +124,10 @@ export function createHostHttpHandler(host: FirstPartyHost, basePath: string) {
       if (error instanceof HostCallbackRetry) {
         const responseHeaders = new Headers({ ...headers, Location: error.landing });
         responseHeaders.set('X-Request-Id', error.cause.requestId);
+        if (error.clearCookies) {
+          responseHeaders.append('Set-Cookie', cookie(host.sessionCookie, '', 0));
+          responseHeaders.append('Set-Cookie', cookie(host.launchCookie, '', 0));
+        }
         return new Response(null, { status: 303, headers: responseHeaders });
       }
       const response = hostErrorResponse(error);

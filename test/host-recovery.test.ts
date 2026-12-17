@@ -62,3 +62,15 @@ it.each([
   expect(response.status).toBeGreaterThanOrEqual(400);
   expect(response.headers.has('Location')).toBe(false);
 });
+
+it('clears stale host cookies and redirects to landing when SOURCE_BINDING_CHANGED occurs on callback', async () => {
+  const { get, callback } = fixture(new FirstPartyAuthError(401, 'SOURCE_BINDING_CHANGED', requestId, 'REAUTHENTICATE'));
+  const response = await get(callback);
+  expect(response.status).toBe(303);
+  expect(response.headers.get('X-Request-Id')).toBe(requestId);
+  expect(response.headers.get('Location')).toBe(origin + '/forms/123/edit');
+  const setCookie = response.headers.get('Set-Cookie') ?? '';
+  expect(setCookie).toContain('__Host-forms-one=;');
+  expect(setCookie).toContain('__Host-forms-one-launch=;');
+  expect(setCookie).toContain('Max-Age=0');
+});
